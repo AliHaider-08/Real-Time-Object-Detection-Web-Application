@@ -31,16 +31,22 @@ app.get('/', (req, res) => {
 
 // Endpoint to receive frames or return detections
 app.post('/api/detect', async (req, res) => {
-    const { image } = req.body;
+    const { image, confidence, cv_mode } = req.body;
     if (!image) {
         return res.status(400).json({ error: 'No image provided' });
     }
 
     try {
-        // Forward image to the Python Flask YOLO microservice
-        const response = await axios.post('http://localhost:5001/detect', { image });
+        const startTime = Date.now();
+        // Forward image and confidence to the Python Flask YOLO microservice
+        const response = await axios.post('http://localhost:5001/detect', {
+            image,
+            confidence: confidence || 0.25,
+            cv_mode: cv_mode || 'standard'
+        });
 
-        const { detections, processed_image } = response.data;
+        const { detections, processed_image, inference_ms } = response.data;
+        const total_latency = Date.now() - startTime;
 
         /* 
         // Store detection log to MongoDB if needed
@@ -51,7 +57,7 @@ app.post('/api/detect', async (req, res) => {
         }
         */
 
-        res.json({ detections, processed_image });
+        res.json({ detections, processed_image, inference_ms, total_latency });
 
     } catch (error) {
         console.error("Error communicating with YOLO Server:", error.message);
@@ -59,6 +65,19 @@ app.post('/api/detect', async (req, res) => {
     }
 });
 
-app.listen(PORT, () => {
-    console.log(`Server running on http://localhost:${PORT}`);
-});
+const startServer = (port) => {
+    const server = app.listen(port, () => {
+        console.log(`Express Backend running on http://localhost:${port}`);
+    });
+
+    server.on('error', (err) => {
+        if (err.code === 'EADDRINUSE') {
+            console.warn(`Port ${port} is currently in use. Trying port ${port + 1}...`);
+            startServer(port + 1);
+        } else {
+            console.error("Server error:", err);
+        }
+    });
+};
+
+startServer(PORT);
